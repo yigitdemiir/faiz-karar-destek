@@ -6,7 +6,7 @@ TCMB'nin açık verileriyle mevduat ve kredi faizlerini, enflasyonu ve reel faiz
 
 ## Durum
 
-Geliştirme aşamasında (Hafta 0: kurulum).
+Geliştirme aşamasında (Hafta 1: veri çekme).
 
 ## Mimari (hedef)
 
@@ -20,6 +20,14 @@ source .venv/bin/activate
 pip install -r requirements.txt
 cp .env.example .env   # sonra .env içine kendi anahtarlarını yaz
 ```
+
+## Veriyi çekme
+
+```bash
+.venv/bin/python -m src.fetch   # data/evds_long.csv dosyasını üretir
+```
+
+Kullanılan seriler ve seçim gerekçeleri: [src/series.py](src/series.py).
 
 ## Yapay zekâ kullanımı
 
