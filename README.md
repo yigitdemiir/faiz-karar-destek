@@ -29,6 +29,15 @@ cp .env.example .env   # sonra .env içine kendi anahtarlarını yaz
 
 Kullanılan seriler ve seçim gerekçeleri: [src/series.py](src/series.py).
 
+## Testler
+
+```bash
+.venv/bin/pip install -r requirements-dev.txt
+.venv/bin/pytest
+```
+
+Testler internete çıkmaz; EVDS yanıtları sahte nesnelerle taklit edilir.
+
 ## Yapay zekâ kullanımı
 
 Bu proje Claude Code yardımıyla geliştiriliyor. Mimari, veri modeli ve değerlendirme kararları bana ait. Yapay zekânın yaptığı hatalar ve nasıl yakalandıkları [YZ_NOTLARI.md](YZ_NOTLARI.md) dosyasında.
