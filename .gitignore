@@ -1,0 +1,18 @@
+# Gizli anahtarlar: ASLA GitHub'a gitmez
+.env
+*.env
+!.env.example
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ipynb_checkpoints/
+
+# Çekilen veri (yeniden üretilebilir, repoya koymuyoruz)
+data/*
+!data/.gitkeep
+
+# macOS
+.DS_Store
