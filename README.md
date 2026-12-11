@@ -6,7 +6,7 @@ TCMB'nin açık verileriyle mevduat ve kredi faizlerini, enflasyonu ve reel faiz
 
 ## Durum
 
-Geliştirme aşamasında (Hafta 1: veri çekme).
+Geliştirme aşamasında (Hafta 2: veritabanı).
 
 ## Mimari (hedef)
 
@@ -28,6 +28,20 @@ cp .env.example .env   # sonra .env içine kendi anahtarlarını yaz
 ```
 
 Kullanılan seriler ve seçim gerekçeleri: [src/series.py](src/series.py).
+
+## Veritabanı (PostgreSQL)
+
+macOS'ta Homebrew ile:
+
+```bash
+brew install postgresql@18 pgvector
+brew services run postgresql@18          # şimdilik başlat (açılışta otomatik başlamaz)
+createdb faiz_karar_destek
+psql -d faiz_karar_destek -f sql/schema.sql
+.venv/bin/python -m src.load             # data/evds_long.csv -> veritabanı
+```
+
+Şema: [sql/schema.sql](sql/schema.sql). İki tablo var: `series` (her seri için bir satır) ve `observations` (seri + tarih + değer). Değerler `NUMERIC(18,8)` olarak saklanır, yani EVDS'nin gönderdiği hassasiyetle birebir. Yeniden yüklemede var olan tarihlerin değeri güncellenir; böylece TCMB'nin geçmişe dönük düzeltmeleri de veritabanına yansır. Yükleme kodu: [src/load.py](src/load.py).
 
 ## Testler
 
