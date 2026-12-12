@@ -175,3 +175,54 @@ def test_fetch_group_sinirin_hemen_altini_kabul_eder(monkeypatch):
     items = [{"Tarih": "01-01-2026", "TP_KTF17": "1"}] * (fetch.MAX_ROWS - 1)
     monkeypatch.setattr(fetch.requests, "get", lambda *a, **k: FakeResponse(items=items))
     assert len(fetch_group(["TP.KTF17"], "01-01-2026", "31-12-2026", "k")) == fetch.MAX_ROWS - 1
+
+
+# --- get_with_retry: geçici hatalarda tekrar deneme -------------------------
+
+def scripted_get(monkeypatch, outcomes):
+    """requests.get'i sırayla verilen sonuçları döndüren sahte bir fonksiyonla değiştirir.
+    Sonuç bir istisna ise fırlatılır. Kaç kez çağrıldığını döndürür."""
+    calls = []
+
+    def fake_get(*args, **kwargs):
+        outcome = outcomes[len(calls)]
+        calls.append(outcome)
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+    monkeypatch.setattr(fetch.requests, "get", fake_get)
+    return calls
+
+
+def test_retry_recovers_after_transient_failures(monkeypatch):
+    calls = scripted_get(monkeypatch, [fetch.requests.ConnectionError(), FakeResponse(503), FakeResponse(200)])
+    waits = []
+    resp = fetch.get_with_retry("u", {}, sleep=waits.append)
+    assert resp.status_code == 200
+    assert len(calls) == 3
+    assert waits == [2.0, 4.0]  # bekleme her seferinde ikiye katlanıyor
+
+
+def test_retry_gives_up_after_max_attempts(monkeypatch):
+    calls = scripted_get(monkeypatch, [FakeResponse(503)] * 3)
+    waits = []
+    with pytest.raises(RuntimeError, match="3 denemede"):
+        fetch.get_with_retry("u", {}, sleep=waits.append)
+    assert len(calls) == 3
+    assert waits == [2.0, 4.0]  # son denemeden sonra boşuna beklemiyor
+
+
+def test_retry_does_not_retry_permanent_errors(monkeypatch):
+    # 403 (anahtar yanlış) tekrar denemekle düzelmez: tek istek, hiç bekleme.
+    calls = scripted_get(monkeypatch, [FakeResponse(403)])
+    waits = []
+    resp = fetch.get_with_retry("u", {}, sleep=waits.append)
+    assert resp.status_code == 403
+    assert len(calls) == 1 and waits == []
+
+
+def test_retry_handles_timeout(monkeypatch):
+    calls = scripted_get(monkeypatch, [fetch.requests.Timeout(), FakeResponse(200)])
+    assert fetch.get_with_retry("u", {}, sleep=lambda s: None).status_code == 200
+    assert len(calls) == 2

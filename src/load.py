@@ -15,6 +15,7 @@ Kararlar:
 from __future__ import annotations
 
 import csv
+import logging
 import os
 import sys
 from decimal import Decimal
@@ -85,22 +86,30 @@ def load(conn: psycopg.Connection, rows: list[tuple[str, str, Decimal]]) -> dict
             "toplam": after}
 
 
+log = logging.getLogger(__name__)
+
+
+def run_load(url: str, path: Path = INPUT) -> dict[str, int]:
+    """CSV'yi okuyup veritabanına yükler, sayıları döndürür."""
+    rows = read_rows(path)
+    with psycopg.connect(url) as conn:
+        stats = load(conn, rows)
+    log.info("Okunan: %d | eklenen: %d | güncellenen: %d | tablodaki toplam: %d",
+             stats["okunan"], stats["eklenen"], stats["guncellenen"], stats["toplam"])
+    return stats
+
+
 def main() -> int:
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     load_dotenv()
     url = os.getenv("DATABASE_URL")
     if not url:
-        print("DATABASE_URL bulunamadı. .env dosyasına ekle (bkz. .env.example).")
+        log.error("DATABASE_URL bulunamadı. .env dosyasına ekle (bkz. .env.example).")
         return 1
     if not INPUT.exists():
-        print(f"{INPUT} yok. Önce: .venv/bin/python -m src.fetch")
+        log.error("%s yok. Önce: .venv/bin/python -m src.fetch", INPUT)
         return 1
-
-    rows = read_rows(INPUT)
-    with psycopg.connect(url) as conn:
-        stats = load(conn, rows)
-
-    print(f"Okunan: {stats['okunan']} | eklenen: {stats['eklenen']} | "
-          f"güncellenen: {stats['guncellenen']} | tablodaki toplam: {stats['toplam']}")
+    run_load(url)
     return 0
 
 

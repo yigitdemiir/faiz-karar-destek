@@ -6,7 +6,7 @@ TCMB'nin açık verileriyle mevduat ve kredi faizlerini, enflasyonu ve reel faiz
 
 ## Durum
 
-Geliştirme aşamasında (Hafta 2: veritabanı).
+Geliştirme aşamasında (Hafta 3: veri hattını sağlamlaştırma).
 
 ## Mimari (hedef)
 
@@ -21,11 +21,18 @@ pip install -r requirements.txt
 cp .env.example .env   # sonra .env içine kendi anahtarlarını yaz
 ```
 
-## Veriyi çekme
+## Veri hattı
+
+Veritabanı kurulduktan sonra (aşağıdaki bölüm) tek komut yeterli:
 
 ```bash
-.venv/bin/python -m src.fetch   # data/evds_long.csv dosyasını üretir
+.venv/bin/python -m src.pipeline   # EVDS'den çek -> data/evds_long.csv -> PostgreSQL
 ```
+
+- Her adım ekrana ve `logs/pipeline.log` dosyasına yazılır.
+- EVDS geçici bir hata verirse (bağlantı kopması, zaman aşımı, 429, 5xx) istek 3 kez denenir; aralarda 2 ve 4 saniye beklenir. Yanlış anahtar (403) gibi kalıcı hatalarda tekrar denenmez.
+- Bir adım başarısız olursa hat durur ve komut `1` koduyla çıkar; zamanlayıcılar hatayı böyle anlar.
+- Adımlar ayrı ayrı da çalışır: `python -m src.fetch` (sadece CSV), `python -m src.load` (sadece yükleme).
 
 Kullanılan seriler ve seçim gerekçeleri: [src/series.py](src/series.py).
 
