@@ -8,7 +8,7 @@ TCMB'nin açık verileriyle mevduat ve kredi faizlerini, enflasyonu ve reel faiz
 
 ## Durum
 
-Geliştirme aşamasında (Hafta 3: veri hattını sağlamlaştırma).
+Geliştirme aşamasında (Hafta 4: FastAPI).
 
 ## Mimari (hedef)
 
@@ -52,6 +52,25 @@ psql -d faiz_karar_destek -f sql/schema.sql
 
 Şema: [sql/schema.sql](sql/schema.sql). İki tablo var: `series` (her seri için bir satır) ve `observations` (seri + tarih + değer). Değerler `NUMERIC(18,8)` olarak saklanır, yani EVDS'nin gönderdiği hassasiyetle birebir. Yeniden yüklemede var olan tarihlerin değeri güncellenir; böylece TCMB'nin geçmişe dönük düzeltmeleri de veritabanına yansır. Yükleme kodu: [src/load.py](src/load.py).
 
+## API (FastAPI)
+
+Veritabanı hazırken:
+
+```bash
+.venv/bin/uvicorn src.api:app --reload
+```
+
+Otomatik belge ve deneme sayfası: http://127.0.0.1:8000/docs
+
+| Endpoint | Ne döndürür | Örnek |
+|---|---|---|
+| `GET /saglik` | Sunucu ayakta mı | `{"durum": "ok"}` |
+| `GET /seriler` | 10 serinin kodu, adı, sıklığı | |
+| `GET /seriler/{kod}/son` | Serinin en son değeri; kod yoksa 404 | `/seriler/TP.TRY.MT04/son` |
+| `GET /reel-faiz?ay=YYYY-AA` | 1 yıllık mevduat faizinin aylık ortalaması, yıllık TÜFE enflasyonu ve Fisher reel faizi | `/reel-faiz?ay=2026-11` → 39.76 / 30.08 / 7.44 |
+
+`/reel-faiz`: Ay biçimi yanlışsa 422 döner, veritabanına hiç gidilmez. O ayın TÜFE'si henüz yayımlanmamışsa ya da 12 ay öncesinin TÜFE'si yoksa 404 döner. Sorgulara kullanıcıdan gelen değerler her zaman parametre olarak geçirilir (SQL injection'a karşı). Kod: [src/api.py](src/api.py).
+
 ## Testler
 
 ```bash
@@ -59,7 +78,7 @@ psql -d faiz_karar_destek -f sql/schema.sql
 .venv/bin/pytest
 ```
 
-Testler internete çıkmaz; EVDS yanıtları sahte nesnelerle taklit edilir. GitHub Actions her push'ta aynı testleri otomatik çalıştırır (`.github/workflows/tests.yml`); sonuç README'nin başındaki rozette görünür.
+Testler internete çıkmaz; EVDS yanıtları ve veritabanı bağlantısı sahte nesnelerle taklit edilir. Reel faiz SQL'inin kendisini denetleyen birkaç test ([tests/test_api_db.py](tests/test_api_db.py)) gerçek veritabanında çalışır, veritabanına ulaşılamazsa atlanır. GitHub Actions her push'ta aynı testleri otomatik çalıştırır (`.github/workflows/tests.yml`); sonuç README'nin başındaki rozette görünür.
 
 ## Yapay zekâ kullanımı
 

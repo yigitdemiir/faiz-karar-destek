@@ -2,3 +2,5 @@ requests>=2.32
 pandas>=2.2
 python-dotenv>=1.0
 psycopg[binary]>=3.2
+fastapi>=0.168
+uvicorn[standard]>=0.56
