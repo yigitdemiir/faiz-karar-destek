@@ -1,5 +1,7 @@
 # Faiz Karar Destek Paneli
 
+[![Testler](https://github.com/yigitdemiir/faiz-karar-destek/actions/workflows/tests.yml/badge.svg)](https://github.com/yigitdemiir/faiz-karar-destek/actions/workflows/tests.yml)
+
 TCMB'nin açık verileriyle mevduat ve kredi faizlerini, enflasyonu ve reel faizi izleyen, TCMB yayınları üzerinde kaynak göstererek cevap veren bir karar destek paneli.
 
 > Eğitim amaçlı kişisel bir projedir; yatırım tavsiyesi değildir. Yalnızca herkese açık veriler kullanılır.
@@ -57,7 +59,7 @@ psql -d faiz_karar_destek -f sql/schema.sql
 .venv/bin/pytest
 ```
 
-Testler internete çıkmaz; EVDS yanıtları sahte nesnelerle taklit edilir.
+Testler internete çıkmaz; EVDS yanıtları sahte nesnelerle taklit edilir. GitHub Actions her push'ta aynı testleri otomatik çalıştırır (`.github/workflows/tests.yml`); sonuç README'nin başındaki rozette görünür.
 
 ## Yapay zekâ kullanımı
 
