@@ -5,12 +5,16 @@ from __future__ import annotations
 from datetime import date
 from types import SimpleNamespace
 
-import httpx
 import pytest
 from google.genai import errors
 
 from src import cevap as cevap_mod
 from src.cevap import CevapHatasi, kullanici_mesaji, kullanilan_kaynaklar, uret
+
+try:  # google-genai ortama göre httpx ya da httpx2 kullanır; hangisi kuruluysa
+    import httpx2 as httpx
+except ImportError:
+    import httpx
 
 PARCALAR = [
     {"sayi": "2020-15", "tarih": date(2020, 3, 17), "metin": "Koronavirüs salgını...", "url": "u1"},
