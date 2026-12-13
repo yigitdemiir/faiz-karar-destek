@@ -298,3 +298,58 @@ def test_ara_default_k_is_5(sahte_arama):
 def test_ara_bad_input_is_422_and_never_searches(sahte_arama, params):
     assert client.get("/ara", params=params).status_code == 422
     assert sahte_arama == []
+
+
+# --- /cevap (RAG: arama + dil modeli) --------------------------------------------------
+
+
+@pytest.fixture
+def sahte_rag(monkeypatch):
+    kayit = {"ara": [], "uret": []}
+    parca = {
+        "sayi": "2020-15", "tarih": date(2020, 3, 17), "url": "https://www.tcmb.gov.tr/x",
+        "metin": "Koronavirüs salgını...", "benzerlik": Decimal("0.868"),
+    }
+
+    def fake_ara(conn, soru, k):
+        kayit["ara"].append((soru, k))
+        return [parca]
+
+    def fake_uret(soru, parcalar):
+        kayit["uret"].append((soru, parcalar))
+        return {"cevap": "Faiz indirildi [1].", "model": "gemini-3.5-flash-lite", "kullanilan": [1]}
+
+    monkeypatch.setattr(api, "ppk_ara", fake_ara)
+    monkeypatch.setattr(api, "cevap_uret", fake_uret)
+    monkeypatch.setattr(api.psycopg, "connect", lambda url: FakeConn([]))
+    return kayit
+
+
+def test_cevap_returns_answer_with_sources(sahte_rag):
+    resp = client.get("/cevap", params={"soru": "Pandemide ne yapıldı?", "k": 3})
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["cevap"] == "Faiz indirildi [1]."
+    assert body["model"] == "gemini-3.5-flash-lite"
+    assert body["kullanilan"] == [1]
+    assert [k["sayi"] for k in body["kaynaklar"]] == ["2020-15"]
+    assert body["kaynaklar"][0]["benzerlik"] == 0.868
+    # Modele, aramanın bulduğu parçaların aynısı verildi.
+    assert sahte_rag["ara"] == [("Pandemide ne yapıldı?", 3)]
+    assert sahte_rag["uret"][0][1][0]["sayi"] == "2020-15"
+
+
+def test_cevap_model_error_is_503_with_message(sahte_rag, monkeypatch):
+    def down(soru, parcalar):
+        raise api.CevapHatasi("GEMINI_API_KEY ayarlı değil.")
+
+    monkeypatch.setattr(api, "cevap_uret", down)
+    resp = client.get("/cevap", params={"soru": "enflasyon hedefi"})
+    assert resp.status_code == 503
+    assert resp.json() == {"detail": "GEMINI_API_KEY ayarlı değil."}
+
+
+@pytest.mark.parametrize("params", [{"soru": "ab"}, {"soru": "enflasyon", "k": 11}, {}])
+def test_cevap_bad_input_never_calls_model(sahte_rag, params):
+    assert client.get("/cevap", params=params).status_code == 422
+    assert sahte_rag["uret"] == [] and sahte_rag["ara"] == []

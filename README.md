@@ -8,7 +8,7 @@ TCMB'nin açık verileriyle mevduat ve kredi faizlerini, enflasyonu ve reel faiz
 
 ## Durum
 
-Geliştirme aşamasında (Hafta 6: TCMB kararlarında anlamsal arama).
+Geliştirme aşamasında (Hafta 6: TCMB kararları üzerinde RAG, arama + dil modeliyle cevap).
 
 ## Mimari (hedef)
 
@@ -70,6 +70,7 @@ Otomatik belge ve deneme sayfası: http://127.0.0.1:8000/docs
 | `GET /seriler/{kod}/gozlemler?baslangic=&bitis=` | Serinin tarih aralığındaki değerleri (iki uç dahil, ikisi de isteğe bağlı) | `/seriler/TP.APIFON4/gozlemler?baslangic=2026-01-01` |
 | `GET /reel-faiz?ay=YYYY-AA` | 1 yıllık mevduat faizinin aylık ortalaması, yıllık TÜFE enflasyonu ve Fisher reel faizi | `/reel-faiz?ay=2026-11` → 39.76 / 30.08 / 7.44 |
 | `GET /ara?soru=...&k=5` | PPK karar metinlerinde soruya anlamca en yakın parçalar, kaynak linkiyle (bkz. aşağıda) | `/ara?soru=Pandemi döneminde ne yapıldı` |
+| `GET /cevap?soru=...&k=5` | Aramanın bulduğu parçaları Gemini'ye okutup kaynak numaralı cevap yazdırır | `/cevap?soru=Pandemi döneminde ne yapıldı` |
 | `GET /reel-faiz/gecmis?baslangic=YYYY-AA` | Aynı hesap, hesaplanabilen bütün aylar (2016-01'den itibaren) | `/reel-faiz/gecmis?baslangic=2024-01` |
 
 `/reel-faiz`: Ay biçimi yanlışsa 422 döner, veritabanına hiç gidilmez. O ayın TÜFE'si henüz yayımlanmamışsa ya da 12 ay öncesinin TÜFE'si yoksa 404 döner. Sorgulara kullanıcıdan gelen değerler her zaman parametre olarak geçirilir (SQL injection'a karşı). Her endpoint'in cevap biçimi Pydantic modeliyle tanımlı: eksik ya da yanlış tipte bir cevap istemciye gönderilmez, biçimler `/docs` sayfasında görünür. Kod: [src/api.py](src/api.py).
@@ -87,12 +88,12 @@ API açıkken, ikinci bir terminalde:
 - **Özet kutuları:** 1 yıllık mevduat faizi, TCMB fonlama maliyeti, yıllık enflasyon, reel faiz; her biri bir önceki döneme göre farkıyla.
 - **Mevduat faizi ve enflasyon:** iki seri aynı grafikte; fareyle bir aya gelince o ayın üç değeri görünür.
 - **Reel faiz:** pozitif aylar mavi, negatif aylar kırmızı; altında tablo görünümü.
-- **TCMB kararlarında ara:** doğal dilde soru; cevap olarak ilgili karar paragrafları ve TCMB'deki orijinal duyurunun linki.
+- **TCMB kararlarında ara:** doğal dilde soru; ilgili karar paragrafları ve TCMB'deki orijinal duyurunun linki. "Yapay zekâ ile cevapla" düğmesi bu paragraflara dayanan, [1] [2] gibi kaynak numaralı bir cevap yazdırır.
 - **Seri gezgini:** 10 seriden birini ve tarih aralığını seç.
 
 Panel veritabanına bağlanmaz, her veriyi API'den alır ([panel/api_client.py](panel/api_client.py)). API'nin adresi `API_URL` ortam değişkeniyle değiştirilebilir (varsayılan `http://127.0.0.1:8000`). API kapalıysa panel ne yapılması gerektiğini söyleyen bir hata gösterir. Veriler 10 dakika önbellekte tutulur.
 
-## TCMB kararlarında arama (RAG'in arama kısmı)
+## TCMB kararları üzerinde RAG (arama + cevap)
 
 Para Politikası Kurulu'nun 2017'den bu yana yayımladığı faiz kararı metinlerinde **anlamsal arama**: soru kelimelere değil anlama göre eşleşir ("pandemi" sorusu, içinde "pandemi" geçmeyen "Koronavirüs salgını..." paragrafını bulur).
 
@@ -113,7 +114,14 @@ psql -d faiz_karar_destek -f sql/rag_schema.sql            # pgvector tabloları
 
 Model ilk kullanımda Hugging Face'ten indirilir (~450 MB) ve API açılırken arka planda belleğe yüklenir.
 
-**Bilinen sınırlar:** Anlamsal arama konuya bakar, zamana ve yöne bakmaz. "Politika faizi **en son** ne kadar?" sorusu en yeni kararı değil, faiz kararı anlatan herhangi bir paragrafı getirebilir; "faiz artırıldı" ile "faiz indirildi" de birbirine yakın düşer. Çözüm adayları: tarih filtresiyle hibrit arama ve bulunan parçaları okuyup cevap yazacak bir dil modeli (RAG'in "üretme" adımı, henüz eklenmedi).
+**Cevap üretme** ([src/cevap.py](src/cevap.py)): bulunan k parça numaralı `<kaynak>` etiketleriyle Google Gemini'ye (`gemini-3.5-flash-lite`, API'nin ücretsiz katmanı) verilir. Sistem talimatı modele yalnızca bu parçalara dayanmasını, her bilgiyi `[i]` ile kaynaklamasını, parçalarda cevap yoksa bunu söylemesini ve yatırım tavsiyesi vermemesini söyler. Engellenen, boş ya da kesilen cevaplar cevap gibi gösterilmez. Modele özgü kod tek fonksiyonda (`_modele_sor`); başka bir sağlayıcıya geçmek için yalnızca o değişir. Ücretsiz kotayı harcamamak için panel yalnızca düğmeye basılınca istek atar.
+
+```bash
+# .env: GEMINI_API_KEY=... (Google AI Studio'dan); isteğe bağlı GEMINI_MODEL=...
+.venv/bin/python -m src.cevap "Pandemi döneminde Merkez Bankası ne yaptı?"
+```
+
+**Bilinen sınırlar:** Anlamsal arama konuya bakar, zamana ve yöne bakmaz. "Politika faizi **en son** ne kadar?" sorusu en yeni kararı değil, faiz kararı anlatan herhangi bir paragrafı getirebilir; "faiz artırıldı" ile "faiz indirildi" de birbirine yakın düşer. Cevap adımı tarihleri modele verir ve zaman sorularında tarihe dikkat etmesini ister; ama arama en yeni kararı getirmediyse model onu bilemez. Çözüm adayı: tarih filtresiyle hibrit arama.
 
 ## Testler
 

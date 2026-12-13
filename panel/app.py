@@ -256,10 +256,31 @@ if soru.strip():
             sonuclar = None  # hata: "sonuç yok" mesajı da gösterilmesin
         if sonuclar == []:
             st.info("Sonuç bulunamadı.")
-        for s in sonuclar or []:
+
+        # RAG cevabı: yalnızca düğmeye basınca (her istek ücretsiz kotadan yer). Cevap soruyla
+        # birlikte saklanır; sayfa başka bir sebeple yenilenince kaybolmaz.
+        if sonuclar:
+            if st.button("Yapay zekâ ile cevapla", help="Aşağıdaki parçaları bir dil modeline (Gemini) okutup kaynaklı bir cevap yazdırır."):
+                try:
+                    with st.spinner("Cevap yazılıyor..."):
+                        st.session_state["rag_cevap"] = (soru.strip(), api_client.cevap(soru.strip(), 5))
+                except APIHatasi as exc:
+                    st.session_state.pop("rag_cevap", None)
+                    st.error(str(exc))
+            kayitli = st.session_state.get("rag_cevap")
+            if kayitli and kayitli[0] == soru.strip():
+                c = kayitli[1]
+                with st.container(border=True):
+                    st.markdown(c["cevap"])
+                    st.caption(
+                        f"{c['model']} yazdı, yalnızca aşağıdaki numaralı parçalara dayanarak. "
+                        "Yapay zekâ hata yapabilir; önemli bilgiyi kaynaktan doğrula."
+                    )
+
+        for i, s in enumerate(sonuclar or [], start=1):
             with st.container(border=True):
                 st.markdown(
-                    f"**{tarih_tr(s['tarih'])}** · [{s['sayi']} sayılı duyuru]({s['url']}) · "
+                    f"**[{i}] {tarih_tr(s['tarih'])}** · [{s['sayi']} sayılı duyuru]({s['url']}) · "
                     f"benzerlik {s['benzerlik']:.3f}"
                 )
                 st.write(s["metin"])

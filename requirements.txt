@@ -9,3 +9,4 @@ altair>=6.4
 beautifulsoup4>=4.15
 pgvector>=0.5
 sentence-transformers>=6.3
+google-genai>=3.9

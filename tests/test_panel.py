@@ -215,3 +215,69 @@ def test_app_search_no_results(fake_api):
     at = _run()
     _soru_kutusu(at).input("enflasyon hedefi").run()
     assert any("bulunamadı" in i.value for i in at.info)
+
+
+# --- Yapay zekâ ile cevapla ---------------------------------------------------------------
+
+
+CEVAP = {"cevap": "Merkez Bankası faizi indirdi [1].", "model": "gemini-3.5-flash-lite",
+         "kaynaklar": [SONUC], "kullanilan": [1]}
+
+
+def _cevap_dugmesi(at):
+    return next(b for b in at.button if b.label == "Yapay zekâ ile cevapla")
+
+
+def test_app_answer_only_after_button_and_survives_rerun(fake_api):
+    fake_api.setattr(api_client, "ara", lambda soru, k=5: [SONUC])
+    istekler = []
+    fake_api.setattr(api_client, "cevap", lambda soru, k=5: istekler.append(soru) or CEVAP)
+    at = _run()
+    _soru_kutusu(at).input("  Pandemide ne yapıldı?  ").run()
+    assert istekler == []  # düğmeye basılmadan ücretli istek yok
+    _cevap_dugmesi(at).click().run()
+    assert istekler == ["Pandemide ne yapıldı?"]
+    md = " ".join(m.value for m in at.markdown)
+    assert "Merkez Bankası faizi indirdi [1]." in md
+    assert "**[1] 17.03.2020**" in md  # cevaptaki [1] kaynak kutusunda görünüyor
+    at.run()  # başka bir sebeple yenilenme: cevap kalır, istek tekrarlanmaz
+    assert "Merkez Bankası faizi indirdi [1]." in " ".join(m.value for m in at.markdown)
+    assert istekler == ["Pandemide ne yapıldı?"]
+
+
+def test_app_old_answer_hidden_for_new_question(fake_api):
+    fake_api.setattr(api_client, "ara", lambda soru, k=5: [SONUC])
+    fake_api.setattr(api_client, "cevap", lambda soru, k=5: CEVAP)
+    at = _run()
+    _soru_kutusu(at).input("Pandemide ne yapıldı?").run()
+    _cevap_dugmesi(at).click().run()
+    _soru_kutusu(at).input("Enflasyon hedefi kaç?").run()
+    assert "Merkez Bankası faizi indirdi" not in " ".join(m.value for m in at.markdown)
+
+
+def test_app_answer_error_is_shown(fake_api):
+    fake_api.setattr(api_client, "ara", lambda soru, k=5: [SONUC])
+
+    def down(soru, k=5):
+        raise api_client.APIHatasi("API 503 döndü (/cevap): GEMINI_API_KEY ayarlı değil.")
+
+    fake_api.setattr(api_client, "cevap", down)
+    at = _run()
+    _soru_kutusu(at).input("Pandemide ne yapıldı?").run()
+    _cevap_dugmesi(at).click().run()
+    assert not at.exception
+    assert [e.value for e in at.error] == ["API 503 döndü (/cevap): GEMINI_API_KEY ayarlı değil."]
+    assert "**[1] 17.03.2020**" in " ".join(m.value for m in at.markdown)  # kaynaklar yine görünür
+
+
+def test_client_cevap_uses_long_timeout(monkeypatch):
+    seen = {}
+
+    def fake_get(url, params=None, timeout=None):
+        seen.update(url=url, params=params, timeout=timeout)
+        return FakeResponse(200, CEVAP)
+
+    monkeypatch.setattr(api_client.requests, "get", fake_get)
+    assert api_client.cevap("pandemi") == CEVAP
+    assert seen["url"].endswith("/cevap") and seen["params"] == {"soru": "pandemi", "k": 5}
+    assert seen["timeout"] >= 60

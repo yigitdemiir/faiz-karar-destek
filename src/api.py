@@ -12,6 +12,8 @@ from pydantic import BaseModel, Field
 
 from src import rag
 from src.ara import ara as ppk_ara
+from src.cevap import CevapHatasi
+from src.cevap import uret as cevap_uret
 
 # 1. Adresi öğren: .env dosyasını okur, DATABASE_URL'i alır.
 #    (Sunucu açılırken bir kez çalışır, her istekte değil.)
@@ -75,6 +77,13 @@ class AramaSonucu(BaseModel):
     url: str = Field(description="Kararın TCMB sitesindeki adresi (kaynak)")
     metin: str = Field(description="Soruya en yakın parça")
     benzerlik: float = Field(description="1'e yakın = anlamca daha yakın. Mutlak değer değil, sıralama önemli.")
+
+
+class Cevap(BaseModel):
+    cevap: str = Field(description="Dil modelinin kaynaklara dayanarak yazdığı cevap; [1], [2] kaynak numaraları")
+    model: str = Field(description="Cevabı yazan model")
+    kaynaklar: list[AramaSonucu] = Field(description="Modele verilen parçalar; cevaptaki [i], listenin i. elemanı")
+    kullanilan: list[int] = Field(description="Cevapta atıf yapılan kaynak numaraları")
 
 
 AY_PATTERN = r"^\d{4}-(0[1-9]|1[0-2])$"
@@ -248,3 +257,21 @@ def ara(
     """
     with psycopg.connect(DATABASE_URL) as conn:
         return ppk_ara(conn, soru, k)
+
+
+@app.get("/cevap", response_model=Cevap, responses={503: {"description": "Dil modeli kullanılamıyor (anahtar, kota, bağlantı)"}})
+def cevap(
+    soru: str = Query(min_length=3, max_length=300, description="Doğal dilde soru"),
+    k: int = Query(default=5, ge=1, le=10, description="Modele verilecek parça sayısı"),
+):
+    """RAG: soruya en yakın k karar parçasını bulur, dil modeline (Gemini) okutup kaynaklı cevap yazdırır.
+
+    Her çağrı Gemini API'nin ücretsiz kotasından bir istek harcar ve birkaç saniye sürer.
+    """
+    with psycopg.connect(DATABASE_URL) as conn:
+        parcalar = ppk_ara(conn, soru, k)
+    try:
+        sonuc = cevap_uret(soru, parcalar)
+    except CevapHatasi as exc:
+        raise HTTPException(status_code=503, detail=str(exc))
+    return {**sonuc, "kaynaklar": parcalar}

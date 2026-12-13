@@ -69,3 +69,8 @@ def ara(soru: str, k: int = 5) -> list[dict]:
     """PPK karar metinlerinde anlamsal arama. Her sonuç: sayi, tarih, url, metin, benzerlik."""
     # İlk aramada API embedding modelini yüklüyor (~10 sn); süreyi geniş tut.
     return _get("/ara", {"soru": soru, "k": k}, timeout=60)
+
+
+def cevap(soru: str, k: int = 5) -> dict:
+    """RAG cevabı: {cevap, model, kaynaklar, kullanilan}. Gemini API'ye istek atar."""
+    return _get("/cevap", {"soru": soru, "k": k}, timeout=120)
