@@ -56,3 +56,23 @@ def test_seriler_lists_all_ten():
     kodlar = [s["kod"] for s in client.get("/seriler").json()]
     assert len(kodlar) == 10
     assert kodlar == sorted(kodlar)
+
+
+def test_reel_faiz_gecmis_agrees_with_single_month():
+    gecmis = client.get("/reel-faiz/gecmis").json()
+    assert gecmis[0]["ay"] == "2016-01"  # 12 ay geçmişi olan ilk ay
+    aylar = [r["ay"] for r in gecmis]
+    assert aylar == sorted(aylar)
+    kasim = next(r for r in gecmis if r["ay"] == "2026-11")
+    assert kasim == client.get("/reel-faiz", params={"ay": "2026-11"}).json()
+
+
+def test_gozlemler_range_is_inclusive():
+    rows = client.get(
+        "/seriler/TP.TRY.MT04/gozlemler",
+        params={"baslangic": "2026-11-27", "bitis": "2026-12-04"},
+    ).json()
+    assert rows == [
+        {"tarih": "2026-11-27", "deger": 38.7},
+        {"tarih": "2026-12-04", "deger": 41.88},
+    ]

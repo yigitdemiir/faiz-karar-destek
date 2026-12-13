@@ -1,24 +1,72 @@
 """Faiz verilerini sunan API. Çalıştırma: .venv/bin/uvicorn src.api:app --reload"""
 
 import os
+from datetime import date
 
 import psycopg
 from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException, Query
+from pydantic import BaseModel, Field
 
 # 1. Adresi öğren: .env dosyasını okur, DATABASE_URL'i alır.
 #    (Sunucu açılırken bir kez çalışır, her istekte değil.)
 load_dotenv()
 DATABASE_URL = os.getenv("DATABASE_URL")
 
-app = FastAPI()
+app = FastAPI(
+    title="Faiz Karar Destek API",
+    description="TCMB EVDS verileriyle mevduat faizi, enflasyon ve reel faiz. Yatırım tavsiyesi değildir.",
+    version="0.5.0",
+)
 
-@app.get("/saglik")
+
+# --- Cevap modelleri (Pydantic) -------------------------------------------------
+# Her endpoint'in döndürdüğü verinin "şekli". FastAPI bunlarla:
+#  - cevabı göndermeden önce doğrular (eksik/yanlış alan varsa hata verir),
+#  - Decimal -> float, date -> "YYYY-AA-GG" çevirisini yapar,
+#  - /docs sayfasında cevabın biçimini gösterir.
+
+
+class Saglik(BaseModel):
+    durum: str = Field(examples=["ok"])
+
+
+class Seri(BaseModel):
+    kod: str = Field(description="EVDS seri kodu", examples=["TP.TRY.MT04"])
+    ad: str = Field(description="Projedeki kısa ad", examples=["mevduat_1yil"])
+    siklik: str = Field(description="haftalik, is_gunu ya da aylik", examples=["haftalik"])
+
+
+class SonDeger(BaseModel):
+    kod: str
+    tarih: date
+    deger: float
+
+
+class Gozlem(BaseModel):
+    tarih: date
+    deger: float
+
+
+class ReelFaiz(BaseModel):
+    ay: str = Field(description="YYYY-AA", examples=["2026-11"])
+    mevduat_faizi: float = Field(description="1 yıllık mevduat faizinin (MT04) aylık ortalaması, %")
+    yillik_enflasyon: float = Field(description="TÜFE'nin 12 ay öncesine göre değişimi, %")
+    reel_faiz: float = Field(description="Fisher: ((1+i)/(1+π) - 1) * 100, %")
+
+
+AY_PATTERN = r"^\d{4}-(0[1-9]|1[0-2])$"
+
+
+# --- Endpoint'ler --------------------------------------------------------------
+
+
+@app.get("/saglik", response_model=Saglik)
 def saglik():
-    return {"durum":"ok"}
+    return {"durum": "ok"}
 
 
-@app.get("/seriler")
+@app.get("/seriler", response_model=list[Seri])
 def seriler():
     # 2. Bağlan: blok bitince bağlantı kendiliğinden kapanır.
     with psycopg.connect(DATABASE_URL) as conn:
@@ -35,7 +83,7 @@ def seriler():
     return sonuc
 
 
-@app.get("/seriler/{kod}/son")
+@app.get("/seriler/{kod}/son", response_model=SonDeger)
 def seri_son_deger(kod: str):
     # {kod}: URL'deki o parça (ör. TP.TRY.MT04) fonksiyona "kod" parametresi olarak gelir.
     with psycopg.connect(DATABASE_URL) as conn:
@@ -60,7 +108,40 @@ def seri_son_deger(kod: str):
     return {"kod": kod, "tarih": tarih, "deger": deger}
 
 
-# sql/alistirmalar/06_reel_faiz.sql'deki sorgunun tek aya indirgenmiş hâli.
+@app.get("/seriler/{kod}/gozlemler", response_model=list[Gozlem])
+def seri_gozlemleri(
+    kod: str,
+    # date tipi: FastAPI "2024-01-31" metnini date'e çevirir, geçersizse 422 döner.
+    baslangic: date | None = Query(default=None, description="Bu tarih dahil, YYYY-AA-GG"),
+    bitis: date | None = Query(default=None, description="Bu tarih dahil, YYYY-AA-GG"),
+):
+    if baslangic and bitis and baslangic > bitis:
+        raise HTTPException(status_code=422, detail="baslangic, bitis'ten sonra olamaz.")
+
+    with psycopg.connect(DATABASE_URL) as conn:
+        # Önce seri var mı bak: yoksa 404. (Seri var ama aralıkta veri yoksa boş liste döner;
+        # ikisini ayırmak için ayrı sorgu gerekiyor.)
+        if conn.execute("SELECT 1 FROM series WHERE kod = %s", (kod,)).fetchone() is None:
+            raise HTTPException(status_code=404, detail=f"'{kod}' kodlu bir seri bulunamadı.")
+
+        # NULL ise o sınır uygulanmaz: "%s IS NULL OR tarih >= %s".
+        rows = conn.execute(
+            """
+            SELECT tarih, deger
+            FROM observations
+            WHERE seri_kodu = %(kod)s
+              AND (%(bas)s::date IS NULL OR tarih >= %(bas)s::date)
+              AND (%(bit)s::date IS NULL OR tarih <= %(bit)s::date)
+            ORDER BY tarih
+            """,
+            {"kod": kod, "bas": baslangic, "bit": bitis},
+        ).fetchall()
+
+    return [{"tarih": tarih, "deger": deger} for tarih, deger in rows]
+
+
+# sql/alistirmalar/06_reel_faiz.sql'deki sorgu. Bütün aylar için hesaplar;
+# tek ay ya da geçmiş, sonuna eklenen filtreyle seçilir.
 # Dikkat: LAG(deger, 12) için TÜFE'nin TÜM geçmişi lazım. Ay filtresi bu yüzden
 # en sonda (dış sorguda) uygulanıyor; içeride filtrelersek 12 ay önce görünmez ve
 # enflasyon NULL çıkar (alıştırma 06'nın (b) sorusu).
@@ -77,24 +158,34 @@ tufe_tablosu AS (
     FROM observations
     WHERE seri_kodu = 'TP.TUKFIY2025.GENEL'
 )
-SELECT round(f.faiz, 2),
+SELECT to_char(f.ay, 'YYYY-MM'),
+       round(f.faiz, 2),
        round(t.yillik_enflasyon, 2),
        round(((1 + f.faiz / 100) / (1 + t.yillik_enflasyon / 100) - 1) * 100, 2)
 FROM faiz_tablosu f
 JOIN tufe_tablosu t ON f.ay = t.ay
-WHERE f.ay = %s::date
-  AND t.yillik_enflasyon IS NOT NULL
+WHERE t.yillik_enflasyon IS NOT NULL
 """
 
 
-@app.get("/reel-faiz")
+def _reel_faiz_satiri(row) -> dict:
+    ay, mevduat_faizi, yillik_enflasyon, reel = row
+    return {
+        "ay": ay,
+        "mevduat_faizi": mevduat_faizi,
+        "yillik_enflasyon": yillik_enflasyon,
+        "reel_faiz": reel,
+    }
+
+
+@app.get("/reel-faiz", response_model=ReelFaiz)
 def reel_faiz(
     # Query(...): ?ay=... parametresi. pattern uymazsa (ör. ay=kasim, ay=2026-13)
     # FastAPI fonksiyonu hiç çalıştırmadan 422 döner.
-    ay: str = Query(pattern=r"^\d{4}-(0[1-9]|1[0-2])$", description="Ay, YYYY-AA biçiminde (ör. 2026-11)"),
+    ay: str = Query(pattern=AY_PATTERN, description="Ay, YYYY-AA biçiminde (ör. 2026-11)"),
 ):
     with psycopg.connect(DATABASE_URL) as conn:
-        row = conn.execute(REEL_FAIZ_SQL, (f"{ay}-01",)).fetchone()
+        row = conn.execute(REEL_FAIZ_SQL + "  AND f.ay = %s::date", (f"{ay}-01",)).fetchone()
 
     # Satır gelmeyen durumlar: o ayın TÜFE'si henüz yayımlanmamış (INNER JOIN eşleşmez)
     # ya da veri 2015'te başladığı için 12 ay öncesi yok (enflasyon NULL).
@@ -104,10 +195,21 @@ def reel_faiz(
             detail=f"{ay} için reel faiz hesaplanamıyor: o ayın faizi, TÜFE'si ya da 12 ay önceki TÜFE'si yok.",
         )
 
-    mevduat_faizi, yillik_enflasyon, reel = row
-    return {
-        "ay": ay,
-        "mevduat_faizi": mevduat_faizi,
-        "yillik_enflasyon": yillik_enflasyon,
-        "reel_faiz": reel,
-    }
+    return _reel_faiz_satiri(row)
+
+
+@app.get("/reel-faiz/gecmis", response_model=list[ReelFaiz])
+def reel_faiz_gecmis(
+    baslangic: str | None = Query(default=None, pattern=AY_PATTERN, description="Bu ay dahil, YYYY-AA"),
+):
+    """Hesaplanabilen bütün aylar, eskiden yeniye. Panelin grafiği bunu kullanır."""
+    sql = REEL_FAIZ_SQL
+    params: tuple = ()
+    if baslangic:
+        sql += "  AND f.ay >= %s::date"
+        params = (f"{baslangic}-01",)
+
+    with psycopg.connect(DATABASE_URL) as conn:
+        rows = conn.execute(sql + " ORDER BY f.ay", params).fetchall()
+
+    return [_reel_faiz_satiri(r) for r in rows]

@@ -8,7 +8,7 @@ TCMB'nin açık verileriyle mevduat ve kredi faizlerini, enflasyonu ve reel faiz
 
 ## Durum
 
-Geliştirme aşamasında (Hafta 4: FastAPI).
+Geliştirme aşamasında (Hafta 5: Streamlit paneli).
 
 ## Mimari (hedef)
 
@@ -67,9 +67,28 @@ Otomatik belge ve deneme sayfası: http://127.0.0.1:8000/docs
 | `GET /saglik` | Sunucu ayakta mı | `{"durum": "ok"}` |
 | `GET /seriler` | 10 serinin kodu, adı, sıklığı | |
 | `GET /seriler/{kod}/son` | Serinin en son değeri; kod yoksa 404 | `/seriler/TP.TRY.MT04/son` |
+| `GET /seriler/{kod}/gozlemler?baslangic=&bitis=` | Serinin tarih aralığındaki değerleri (iki uç dahil, ikisi de isteğe bağlı) | `/seriler/TP.APIFON4/gozlemler?baslangic=2026-01-01` |
 | `GET /reel-faiz?ay=YYYY-AA` | 1 yıllık mevduat faizinin aylık ortalaması, yıllık TÜFE enflasyonu ve Fisher reel faizi | `/reel-faiz?ay=2026-11` → 39.76 / 30.08 / 7.44 |
+| `GET /reel-faiz/gecmis?baslangic=YYYY-AA` | Aynı hesap, hesaplanabilen bütün aylar (2016-01'den itibaren) | `/reel-faiz/gecmis?baslangic=2024-01` |
 
-`/reel-faiz`: Ay biçimi yanlışsa 422 döner, veritabanına hiç gidilmez. O ayın TÜFE'si henüz yayımlanmamışsa ya da 12 ay öncesinin TÜFE'si yoksa 404 döner. Sorgulara kullanıcıdan gelen değerler her zaman parametre olarak geçirilir (SQL injection'a karşı). Kod: [src/api.py](src/api.py).
+`/reel-faiz`: Ay biçimi yanlışsa 422 döner, veritabanına hiç gidilmez. O ayın TÜFE'si henüz yayımlanmamışsa ya da 12 ay öncesinin TÜFE'si yoksa 404 döner. Sorgulara kullanıcıdan gelen değerler her zaman parametre olarak geçirilir (SQL injection'a karşı). Her endpoint'in cevap biçimi Pydantic modeliyle tanımlı: eksik ya da yanlış tipte bir cevap istemciye gönderilmez, biçimler `/docs` sayfasında görünür. Kod: [src/api.py](src/api.py).
+
+## Panel (Streamlit)
+
+API açıkken, ikinci bir terminalde:
+
+```bash
+.venv/bin/streamlit run panel/app.py
+```
+
+![Panel ekran görüntüsü](docs/panel.jpg)
+
+- **Özet kutuları:** 1 yıllık mevduat faizi, TCMB fonlama maliyeti, yıllık enflasyon, reel faiz; her biri bir önceki döneme göre farkıyla.
+- **Mevduat faizi ve enflasyon:** iki seri aynı grafikte; fareyle bir aya gelince o ayın üç değeri görünür.
+- **Reel faiz:** pozitif aylar mavi, negatif aylar kırmızı; altında tablo görünümü.
+- **Seri gezgini:** 10 seriden birini ve tarih aralığını seç.
+
+Panel veritabanına bağlanmaz, her veriyi API'den alır ([panel/api_client.py](panel/api_client.py)). API'nin adresi `API_URL` ortam değişkeniyle değiştirilebilir (varsayılan `http://127.0.0.1:8000`). API kapalıysa panel ne yapılması gerektiğini söyleyen bir hata gösterir. Veriler 10 dakika önbellekte tutulur.
 
 ## Testler
 
@@ -78,7 +97,7 @@ Otomatik belge ve deneme sayfası: http://127.0.0.1:8000/docs
 .venv/bin/pytest
 ```
 
-Testler internete çıkmaz; EVDS yanıtları ve veritabanı bağlantısı sahte nesnelerle taklit edilir. Reel faiz SQL'inin kendisini denetleyen birkaç test ([tests/test_api_db.py](tests/test_api_db.py)) gerçek veritabanında çalışır, veritabanına ulaşılamazsa atlanır. GitHub Actions her push'ta aynı testleri otomatik çalıştırır (`.github/workflows/tests.yml`); sonuç README'nin başındaki rozette görünür.
+Testler internete çıkmaz; EVDS yanıtları, veritabanı bağlantısı ve API cevapları sahte nesnelerle taklit edilir. Panel Streamlit'in `AppTest` aracıyla tarayıcısız çalıştırılıp ekrandaki değerler kontrol edilir. Reel faiz SQL'inin kendisini denetleyen birkaç test ([tests/test_api_db.py](tests/test_api_db.py)) gerçek veritabanında çalışır, veritabanına ulaşılamazsa atlanır. GitHub Actions her push'ta aynı testleri otomatik çalıştırır (`.github/workflows/tests.yml`); sonuç README'nin başındaki rozette görünür.
 
 ## Yapay zekâ kullanımı
 

@@ -7,18 +7,20 @@ from datetime import date
 from decimal import Decimal
 
 import pytest
+from fastapi.exceptions import ResponseValidationError
 from fastapi.testclient import TestClient
 
 from src import api
 
 
 class FakeConn:
-    """psycopg bağlantısını taklit eder: execute çağrılarını kaydeder,
-    önceden verilen sonucu döndürür."""
+    """psycopg bağlantısını taklit eder: execute çağrılarını kaydeder ve her
+    execute için sıradaki sonucu döndürür (endpoint birden çok sorgu atabilir)."""
 
-    def __init__(self, result):
-        self.result = result
-        self.calls: list[tuple[str, tuple | None]] = []
+    def __init__(self, results):
+        self.results = list(results)
+        self.calls: list[tuple[str, tuple | dict | None]] = []
+        self._current = None
 
     def __enter__(self):
         return self
@@ -28,21 +30,22 @@ class FakeConn:
 
     def execute(self, sql, params=None):
         self.calls.append((sql, params))
+        self._current = self.results.pop(0)
         return self
 
     def fetchall(self):
-        return self.result
+        return self._current
 
     def fetchone(self):
-        return self.result
+        return self._current
 
 
 @pytest.fixture
 def fake_db(monkeypatch):
-    """Kullanım: conn = fake_db(sonuç). api.py'deki her bağlantı bu conn olur."""
+    """Kullanım: conn = fake_db(sonuç1, sonuç2, ...). Her execute sıradaki sonucu alır."""
 
-    def install(result):
-        conn = FakeConn(result)
+    def install(*results):
+        conn = FakeConn(results)
         monkeypatch.setattr(api.psycopg, "connect", lambda url: conn)
         return conn
 
@@ -107,7 +110,7 @@ def test_son_deger_injection_attempt_stays_a_parameter(fake_db):
 
 
 def test_reel_faiz_returns_values(fake_db):
-    conn = fake_db((Decimal("39.76"), Decimal("30.08"), Decimal("7.44")))
+    conn = fake_db(("2026-11", Decimal("39.76"), Decimal("30.08"), Decimal("7.44")))
     resp = client.get("/reel-faiz", params={"ay": "2026-11"})
     assert resp.status_code == 200
     assert resp.json() == {
@@ -117,7 +120,9 @@ def test_reel_faiz_returns_values(fake_db):
         "reel_faiz": 7.44,
     }
     # "2026-11" ayın ilk günü olarak SQL'e gitmeli.
-    assert conn.calls[0][1] == ("2026-11-01",)
+    sql, params = conn.calls[0]
+    assert params == ("2026-11-01",)
+    assert "f.ay = %s" in sql
 
 
 def test_reel_faiz_missing_month_is_404(fake_db):
@@ -140,3 +145,107 @@ def test_reel_faiz_without_param_is_422(fake_db):
     resp = client.get("/reel-faiz")
     assert resp.status_code == 422
     assert conn.calls == []
+
+
+# --- /seriler/{kod}/gozlemler ----------------------------------------------------
+
+
+def test_gozlemler_returns_rows_in_order(fake_db):
+    conn = fake_db(
+        (1,),  # seri var
+        [(date(2026, 11, 27), Decimal("38.70")), (date(2026, 12, 4), Decimal("41.88"))],
+    )
+    resp = client.get(
+        "/seriler/TP.TRY.MT04/gozlemler",
+        params={"baslangic": "2026-11-20", "bitis": "2026-12-31"},
+    )
+    assert resp.status_code == 200
+    assert resp.json() == [
+        {"tarih": "2026-11-27", "deger": 38.7},
+        {"tarih": "2026-12-04", "deger": 41.88},
+    ]
+    _, params = conn.calls[1]
+    assert params == {"kod": "TP.TRY.MT04", "bas": date(2026, 11, 20), "bit": date(2026, 12, 31)}
+
+
+def test_gozlemler_without_range_sends_nulls(fake_db):
+    conn = fake_db((1,), [])
+    resp = client.get("/seriler/TP.TRY.MT04/gozlemler")
+    assert resp.status_code == 200
+    assert resp.json() == []  # seri var ama veri yok: 404 değil boş liste
+    assert conn.calls[1][1] == {"kod": "TP.TRY.MT04", "bas": None, "bit": None}
+
+
+def test_gozlemler_unknown_series_is_404(fake_db):
+    conn = fake_db(None)
+    resp = client.get("/seriler/YOK/gozlemler")
+    assert resp.status_code == 404
+    assert len(conn.calls) == 1  # gözlem sorgusuna hiç geçilmedi
+
+
+def test_gozlemler_reversed_range_is_422(fake_db):
+    conn = fake_db()
+    resp = client.get(
+        "/seriler/TP.TRY.MT04/gozlemler",
+        params={"baslangic": "2026-12-01", "bitis": "2026-01-01"},
+    )
+    assert resp.status_code == 422
+    assert conn.calls == []
+
+
+@pytest.mark.parametrize("tarih", ["dun", "2026-13-01", "2026-02-30"])
+def test_gozlemler_bad_date_is_422(fake_db, tarih):
+    conn = fake_db()
+    resp = client.get("/seriler/TP.TRY.MT04/gozlemler", params={"baslangic": tarih})
+    assert resp.status_code == 422
+    assert conn.calls == []
+
+
+# --- /reel-faiz/gecmis -------------------------------------------------------------
+
+
+def test_reel_faiz_gecmis_returns_all_months(fake_db):
+    conn = fake_db([
+        ("2026-10", Decimal("40.59"), Decimal("29.77"), Decimal("8.34")),
+        ("2026-11", Decimal("39.76"), Decimal("30.08"), Decimal("7.44")),
+    ])
+    resp = client.get("/reel-faiz/gecmis")
+    assert resp.status_code == 200
+    assert [r["ay"] for r in resp.json()] == ["2026-10", "2026-11"]
+    assert resp.json()[1]["reel_faiz"] == 7.44
+    sql, params = conn.calls[0]
+    assert params == ()
+    assert sql.rstrip().endswith("ORDER BY f.ay")
+
+
+def test_reel_faiz_gecmis_with_start(fake_db):
+    conn = fake_db([])
+    resp = client.get("/reel-faiz/gecmis", params={"baslangic": "2024-01"})
+    assert resp.status_code == 200
+    sql, params = conn.calls[0]
+    assert params == ("2024-01-01",)
+    assert "f.ay >= %s" in sql
+
+
+def test_reel_faiz_gecmis_bad_start_is_422(fake_db):
+    conn = fake_db()
+    assert client.get("/reel-faiz/gecmis", params={"baslangic": "2024"}).status_code == 422
+    assert conn.calls == []
+
+
+# --- Pydantic cevap modelleri -----------------------------------------------------
+
+
+def test_response_model_rejects_incomplete_answer(monkeypatch):
+    """Sorgu beklenmedik biçimde eksik veri dönerse API bunu sessizce göndermemeli."""
+    monkeypatch.setattr(api, "_reel_faiz_satiri", lambda row: {"ay": "2026-11"})
+    conn = FakeConn([("2026-11", 1, 2, 3)])
+    monkeypatch.setattr(api.psycopg, "connect", lambda url: conn)
+    with pytest.raises(ResponseValidationError):
+        client.get("/reel-faiz", params={"ay": "2026-11"})
+
+
+def test_openapi_documents_response_shapes():
+    schemas = client.get("/openapi.json").json()["components"]["schemas"]
+    assert {"Seri", "SonDeger", "Gozlem", "ReelFaiz"} <= set(schemas)
+    assert set(schemas["ReelFaiz"]["required"]) == {"ay", "mevduat_faizi", "yillik_enflasyon", "reel_faiz"}

@@ -1,0 +1,6 @@
+[server]
+# Panel sadece bu bilgisayardan açılsın (ağdaki diğer cihazlara açık olmasın).
+address = "localhost"
+
+[browser]
+gatherUsageStats = false
