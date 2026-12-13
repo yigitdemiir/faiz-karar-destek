@@ -21,6 +21,10 @@ jobs:
             requirements.txt
             requirements-dev.txt
       - name: Bağımlılıkları kur
-        run: pip install -r requirements.txt -r requirements-dev.txt
+        # torch'u önce CPU sürümüyle kur: PyPI'deki varsayılan Linux sürümü GPU
+        # kütüphaneleriyle birkaç GB tutuyor, testler ise modeli hiç çalıştırmıyor.
+        run: |
+          pip install torch --index-url https://download.pytorch.org/whl/cpu
+          pip install -r requirements.txt -r requirements-dev.txt
       - name: Testleri çalıştır
         run: pytest -v

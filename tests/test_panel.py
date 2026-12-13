@@ -147,3 +147,71 @@ def test_app_warns_on_empty_data(fake_api):
     assert not at.exception
     assert "src.pipeline" in at.warning[0].value
     assert len(at.metric) == 0
+
+
+# --- Arama bölümü -------------------------------------------------------------------
+
+
+def test_client_ara_sends_question_and_k(monkeypatch):
+    seen = {}
+
+    def fake_get(url, params=None, timeout=None):
+        seen.update(url=url, params=params, timeout=timeout)
+        return FakeResponse(200, [])
+
+    monkeypatch.setattr(api_client.requests, "get", fake_get)
+    assert api_client.ara("pandemi", k=3) == []
+    assert seen["url"].endswith("/ara")
+    assert seen["params"] == {"soru": "pandemi", "k": 3}
+    assert seen["timeout"] >= 30  # ilk aramada model yükleniyor
+
+
+SONUC = {
+    "sayi": "2020-15", "tarih": "2020-03-17", "url": "https://www.tcmb.gov.tr/x",
+    "metin": "Koronavirüs salgını öncesi dönemde...", "benzerlik": 0.868,
+}
+
+
+def _soru_kutusu(at):
+    return next(t for t in at.text_input if t.label == "Soru")
+
+
+def test_app_search_shows_results_with_source_link(fake_api):
+    sorulan = []
+    fake_api.setattr(api_client, "ara", lambda soru, k=5: sorulan.append((soru, k)) or [SONUC])
+    at = _run()
+    _soru_kutusu(at).input("  Pandemi döneminde ne yapıldı?  ").run()
+    assert not at.exception
+    assert sorulan == [("Pandemi döneminde ne yapıldı?", 5)]  # boşluklar kırpıldı
+    md = " ".join(m.value for m in at.markdown)
+    assert "[2020-15 sayılı duyuru](https://www.tcmb.gov.tr/x)" in md
+    assert "17.03.2020" in md and "0.868" in md
+
+
+def test_app_search_not_called_for_empty_or_short_question(fake_api):
+    sorulan = []
+    fake_api.setattr(api_client, "ara", lambda soru, k=5: sorulan.append(soru) or [])
+    at = _run()
+    assert sorulan == []  # sayfa açılınca arama yapılmaz
+    _soru_kutusu(at).input("ab").run()
+    assert sorulan == []
+    assert any("daha uzun" in i.value for i in at.info)
+
+
+def test_app_search_error_shows_message_once(fake_api):
+    def down(soru, k=5):
+        raise api_client.APIHatasi("API 500 döndü (/ara): x")
+
+    fake_api.setattr(api_client, "ara", down)
+    at = _run()
+    _soru_kutusu(at).input("enflasyon hedefi").run()
+    assert not at.exception
+    assert [e.value for e in at.error] == ["API 500 döndü (/ara): x"]
+    assert not any("bulunamadı" in i.value for i in at.info)  # hata + "sonuç yok" birlikte değil
+
+
+def test_app_search_no_results(fake_api):
+    fake_api.setattr(api_client, "ara", lambda soru, k=5: [])
+    at = _run()
+    _soru_kutusu(at).input("enflasyon hedefi").run()
+    assert any("bulunamadı" in i.value for i in at.info)

@@ -249,3 +249,52 @@ def test_openapi_documents_response_shapes():
     schemas = client.get("/openapi.json").json()["components"]["schemas"]
     assert {"Seri", "SonDeger", "Gozlem", "ReelFaiz"} <= set(schemas)
     assert set(schemas["ReelFaiz"]["required"]) == {"ay", "mevduat_faizi", "yillik_enflasyon", "reel_faiz"}
+
+
+# --- /ara (PPK metinlerinde anlamsal arama) ---------------------------------------
+
+
+@pytest.fixture
+def sahte_arama(monkeypatch):
+    """Embedding modeli ve veritabanı olmadan: api.ppk_ara'yı taklit eder."""
+    cagrilar = []
+
+    def fake(conn, soru, k):
+        cagrilar.append((soru, k))
+        return [{
+            "sayi": "2020-15", "tarih": date(2020, 3, 17),
+            "url": "https://www.tcmb.gov.tr/x", "metin": "Koronavirüs salgını...",
+            "benzerlik": Decimal("0.868"),
+        }]
+
+    monkeypatch.setattr(api, "ppk_ara", fake)
+    monkeypatch.setattr(api.psycopg, "connect", lambda url: FakeConn([]))
+    return cagrilar
+
+
+def test_ara_returns_sources(sahte_arama):
+    resp = client.get("/ara", params={"soru": "Pandemi döneminde ne yapıldı?", "k": 3})
+    assert resp.status_code == 200
+    assert resp.json() == [{
+        "sayi": "2020-15", "tarih": "2020-03-17", "url": "https://www.tcmb.gov.tr/x",
+        "metin": "Koronavirüs salgını...", "benzerlik": 0.868,
+    }]
+    assert sahte_arama == [("Pandemi döneminde ne yapıldı?", 3)]
+
+
+def test_ara_default_k_is_5(sahte_arama):
+    client.get("/ara", params={"soru": "enflasyon"})
+    assert sahte_arama == [("enflasyon", 5)]
+
+
+@pytest.mark.parametrize("params", [
+    {},                               # soru yok
+    {"soru": "ab"},                   # çok kısa
+    {"soru": "x" * 301},              # çok uzun
+    {"soru": "enflasyon", "k": 0},
+    {"soru": "enflasyon", "k": 21},
+    {"soru": "enflasyon", "k": "beş"},
+])
+def test_ara_bad_input_is_422_and_never_searches(sahte_arama, params):
+    assert client.get("/ara", params=params).status_code == 422
+    assert sahte_arama == []

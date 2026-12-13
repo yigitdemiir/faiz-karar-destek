@@ -18,6 +18,7 @@ import sys
 import time
 from datetime import date
 from pathlib import Path
+from urllib.parse import urlparse
 
 import pandas as pd
 import requests
@@ -71,9 +72,9 @@ def get_with_retry(url: str, headers: dict, attempts: int = ATTEMPTS,
         except (requests.ConnectionError, requests.Timeout) as exc:
             reason = type(exc).__name__
         if attempt == attempts:
-            raise RuntimeError(f"EVDS {attempts} denemede de cevap vermedi (son hata: {reason}).")
+            raise RuntimeError(f"{urlparse(url).netloc} {attempts} denemede de cevap vermedi (son hata: {reason}).")
         delay = base_delay * 2 ** (attempt - 1)
-        log.warning("EVDS isteği başarısız (%s), deneme %d/%d. %g sn sonra tekrar.",
+        log.warning("%s isteği başarısız (%s), deneme %d/%d. %g sn sonra tekrar.", urlparse(url).netloc,
                     reason, attempt, attempts, delay)
         sleep(delay)
 

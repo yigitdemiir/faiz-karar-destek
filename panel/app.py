@@ -226,7 +226,52 @@ with st.expander("Tablo görünümü (aylık)"):
 
 st.divider()
 
-# 4) Seri gezgini -------------------------------------------------------------------
+# 4) PPK kararlarında arama ---------------------------------------------------------
+st.subheader("TCMB kararlarında ara")
+st.caption(
+    "2017'den bu yana Para Politikası Kurulu faiz kararı metinlerinde anlamsal arama: "
+    "kelimeye değil anlama bakar. Her sonuç TCMB'deki orijinal duyuruya bağlanır."
+)
+
+
+@st.cache_data(ttl=600, show_spinner=False)  # kendi "Aranıyor..." yazımız var
+def veri_ara(soru: str, k: int) -> list[dict]:
+    return api_client.ara(soru, k)
+
+
+soru = st.text_input(
+    "Soru",
+    placeholder="Ör. Pandemi döneminde Merkez Bankası ne yaptı?",
+    max_chars=300,
+)
+if soru.strip():
+    if len(soru.strip()) < 3:
+        st.info("Biraz daha uzun bir soru yaz.")
+    else:
+        try:
+            with st.spinner("Aranıyor..."):
+                sonuclar = veri_ara(soru.strip(), 5)
+        except APIHatasi as exc:
+            st.error(str(exc))
+            sonuclar = None  # hata: "sonuç yok" mesajı da gösterilmesin
+        if sonuclar == []:
+            st.info("Sonuç bulunamadı.")
+        for s in sonuclar or []:
+            with st.container(border=True):
+                st.markdown(
+                    f"**{tarih_tr(s['tarih'])}** · [{s['sayi']} sayılı duyuru]({s['url']}) · "
+                    f"benzerlik {s['benzerlik']:.3f}"
+                )
+                st.write(s["metin"])
+        if sonuclar:
+            st.caption(
+                "Arama anlamca en yakın paragrafları getirir; tarihe bakmaz. "
+                "\"En son\" gibi zaman soruları için sonuçların tarihine dikkat et."
+            )
+
+st.divider()
+
+# 5) Seri gezgini -------------------------------------------------------------------
 st.subheader("Seri gezgini")
 
 etiketler = dict(zip(seriler["kod"], seriler["ad"] + " (" + seriler["kod"] + ")"))

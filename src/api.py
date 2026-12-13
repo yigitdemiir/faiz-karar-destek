@@ -1,6 +1,8 @@
 """Faiz verilerini sunan API. Çalıştırma: .venv/bin/uvicorn src.api:app --reload"""
 
 import os
+import threading
+from contextlib import asynccontextmanager
 from datetime import date
 
 import psycopg
@@ -8,12 +10,24 @@ from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException, Query
 from pydantic import BaseModel, Field
 
+from src import rag
+from src.ara import ara as ppk_ara
+
 # 1. Adresi öğren: .env dosyasını okur, DATABASE_URL'i alır.
 #    (Sunucu açılırken bir kez çalışır, her istekte değil.)
 load_dotenv()
 DATABASE_URL = os.getenv("DATABASE_URL")
 
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # Embedding modelini sunucu açılırken arka planda yükle (~10 sn). Böylece
+    # ilk /ara isteği yüklemeyi beklemez; diğer endpoint'ler bu sırada zaten çalışır.
+    threading.Thread(target=rag.model, daemon=True).start()
+    yield
+
+
 app = FastAPI(
+    lifespan=lifespan,
     title="Faiz Karar Destek API",
     description="TCMB EVDS verileriyle mevduat faizi, enflasyon ve reel faiz. Yatırım tavsiyesi değildir.",
     version="0.5.0",
@@ -53,6 +67,14 @@ class ReelFaiz(BaseModel):
     mevduat_faizi: float = Field(description="1 yıllık mevduat faizinin (MT04) aylık ortalaması, %")
     yillik_enflasyon: float = Field(description="TÜFE'nin 12 ay öncesine göre değişimi, %")
     reel_faiz: float = Field(description="Fisher: ((1+i)/(1+π) - 1) * 100, %")
+
+
+class AramaSonucu(BaseModel):
+    sayi: str = Field(description="TCMB duyuru sayısı", examples=["2020-15"])
+    tarih: date = Field(description="Karar tarihi")
+    url: str = Field(description="Kararın TCMB sitesindeki adresi (kaynak)")
+    metin: str = Field(description="Soruya en yakın parça")
+    benzerlik: float = Field(description="1'e yakın = anlamca daha yakın. Mutlak değer değil, sıralama önemli.")
 
 
 AY_PATTERN = r"^\d{4}-(0[1-9]|1[0-2])$"
@@ -213,3 +235,16 @@ def reel_faiz_gecmis(
         rows = conn.execute(sql + " ORDER BY f.ay", params).fetchall()
 
     return [_reel_faiz_satiri(r) for r in rows]
+
+
+@app.get("/ara", response_model=list[AramaSonucu])
+def ara(
+    soru: str = Query(min_length=3, max_length=300, description="Doğal dilde soru"),
+    k: int = Query(default=5, ge=1, le=20, description="Kaç sonuç"),
+):
+    """PPK karar metinlerinde anlamsal arama: soruya anlamca en yakın k parça, kaynak linkiyle.
+
+    İlk istek birkaç saniye sürer (embedding modeli belleğe yüklenir), sonrakiler hızlıdır.
+    """
+    with psycopg.connect(DATABASE_URL) as conn:
+        return ppk_ara(conn, soru, k)

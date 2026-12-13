@@ -18,10 +18,10 @@ class APIHatasi(Exception):
     """API'ye ulaşılamadı ya da beklenmeyen bir cevap döndü. Mesajı kullanıcıya gösterilir."""
 
 
-def _get(path: str, params: dict | None = None):
+def _get(path: str, params: dict | None = None, timeout: float = TIMEOUT):
     url = f"{API_URL}{path}"
     try:
-        resp = requests.get(url, params=params, timeout=TIMEOUT)
+        resp = requests.get(url, params=params, timeout=timeout)
     except (requests.ConnectionError, requests.Timeout) as exc:
         raise APIHatasi(
             f"API'ye ulaşılamadı ({API_URL}). Önce API'yi başlat: "
@@ -63,3 +63,9 @@ def reel_faiz_gecmis(baslangic: str | None = None) -> pd.DataFrame:
     )
     df["ay"] = pd.to_datetime(df["ay"], format="%Y-%m")
     return df
+
+
+def ara(soru: str, k: int = 5) -> list[dict]:
+    """PPK karar metinlerinde anlamsal arama. Her sonuç: sayi, tarih, url, metin, benzerlik."""
+    # İlk aramada API embedding modelini yüklüyor (~10 sn); süreyi geniş tut.
+    return _get("/ara", {"soru": soru, "k": k}, timeout=60)

@@ -29,7 +29,8 @@ def _db_ready() -> bool:
         return False
 
 
-pytestmark = pytest.mark.skipif(not _db_ready(), reason="PostgreSQL'e ulaşılamıyor")
+DB_READY = _db_ready()
+pytestmark = pytest.mark.skipif(not DB_READY, reason="PostgreSQL'e ulaşılamıyor")
 
 client = TestClient(api.app)
 
@@ -76,3 +77,26 @@ def test_gozlemler_range_is_inclusive():
         {"tarih": "2026-11-27", "deger": 38.7},
         {"tarih": "2026-12-04", "deger": 41.88},
     ]
+
+
+def _model_cached() -> bool:
+    """Model bu bilgisayarda indirilmiş mi? İnternete çıkmadan bakar (CI'da indirme yapılmasın)."""
+    if not DB_READY:
+        return False
+    try:
+        from sentence_transformers import SentenceTransformer
+
+        from src import rag
+        SentenceTransformer(rag.MODEL_ADI, local_files_only=True)
+        return True
+    except Exception:
+        return False
+
+
+@pytest.mark.skipif(not _model_cached(), reason="Embedding modeli bu bilgisayarda yok")
+def test_ara_finds_pandemic_decision():
+    # sql/rag_arama.sql (senin sorgun) + gerçek model + gerçek veri.
+    sonuc = client.get("/ara", params={"soru": "Pandemi döneminde Merkez Bankası ne yaptı?", "k": 3}).json()
+    assert [r["sayi"] for r in sonuc] == ["2020-15", "2020-58", "2020-49"]
+    assert sonuc[0]["benzerlik"] >= sonuc[1]["benzerlik"] >= sonuc[2]["benzerlik"]
+    assert sonuc[0]["url"].startswith("https://www.tcmb.gov.tr/")

@@ -6,3 +6,6 @@ fastapi>=0.168
 uvicorn[standard]>=0.56
 streamlit>=1.68
 altair>=6.4
+beautifulsoup4>=4.15
+pgvector>=0.5
+sentence-transformers>=6.3
