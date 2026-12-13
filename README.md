@@ -8,7 +8,7 @@ TCMB'nin açık verileriyle mevduat ve kredi faizlerini, enflasyonu ve reel faiz
 
 ## Durum
 
-Geliştirme aşamasında (Hafta 6: TCMB kararları üzerinde RAG, arama + dil modeliyle cevap).
+Geliştirme aşamasında (Hafta 7: Docker ile konteynerlerde çalıştırma).
 
 ## Mimari (hedef)
 
@@ -122,6 +122,31 @@ Model ilk kullanımda Hugging Face'ten indirilir (~450 MB) ve API açılırken a
 ```
 
 **Bilinen sınırlar:** Anlamsal arama konuya bakar, zamana ve yöne bakmaz. "Politika faizi **en son** ne kadar?" sorusu en yeni kararı değil, faiz kararı anlatan herhangi bir paragrafı getirebilir; "faiz artırıldı" ile "faiz indirildi" de birbirine yakın düşer. Cevap adımı tarihleri modele verir ve zaman sorularında tarihe dikkat etmesini ister; ama arama en yeni kararı getirmediyse model onu bilemez. Çözüm adayı: tarih filtresiyle hibrit arama.
+
+## Docker ile çalıştırma
+
+Bilgisayarda Python ya da PostgreSQL kurmadan, her şey konteynerlerde ([Dockerfile](Dockerfile), [docker-compose.yml](docker-compose.yml)):
+
+```bash
+cp .env.example .env                              # EVDS_API_KEY ve GEMINI_API_KEY'i yaz
+docker compose up -d --build                      # veritabanı + API + panel
+docker compose --profile veri run --rm veri       # ilk seferde bir kez: veriyi çek, yükle, vektörle
+```
+
+Panel: http://localhost:8502 · API: http://localhost:8000/docs
+
+İlk derleme ~4 dakika sürer (torch + embedding modeli); imaj ~3.3 GB. İlk veri yüklemesi ~1.5 dakika.
+
+| Servis | Ne yapar |
+|---|---|
+| `db` | PostgreSQL 18 + pgvector. Tablolar ilk açılışta `sql/schema.sql` ve `sql/rag_schema.sql` ile kurulur; veri `pgdata` volume'unda kalır. Dışarıya port açmaz. |
+| `api` | FastAPI. Embedding modeli imajın içinde, açılışta internete çıkmaz. |
+| `panel` | Streamlit; API'ye konteyner ağı üzerinden (`http://api:8000`) bağlanır. |
+| `veri` | Yalnızca istenince: EVDS serileri, TCMB karar metinleri, parçalama ve vektörleme. İndirilenler `data/` klasöründe kalır, tekrar indirilmez. |
+
+- Tek imaj üç işi de görür; hangisinin çalışacağını compose'daki `command` seçer.
+- Portlar yalnızca bu bilgisayara açık (`127.0.0.1`). `.env`, `.dockerignore` sayesinde imaja girmez.
+- Durdurmak: `docker compose down` (veri kalır) · her şeyi silmek: `docker compose down -v`.
 
 ## Testler
 

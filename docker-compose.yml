@@ -1,0 +1,77 @@
+# Tüm sistemi konteynerlerde çalıştırır: veritabanı + API + panel.
+#
+#   docker compose up -d --build              # db, api, panel
+#   docker compose --profile veri run --rm veri   # ilk kurulumda bir kez: veriyi çek ve yükle
+#   docker compose down                       # durdur (veri volume'da kalır)
+#
+# Panel: http://localhost:8502   API: http://localhost:8000/docs
+# Portlar yalnızca bu bilgisayara açık (127.0.0.1); ağdaki diğer cihazlar erişemez.
+
+x-uygulama: &uygulama
+  build: .
+  image: faiz-karar-destek:yerel
+  env_file:
+    - path: .env              # EVDS_API_KEY, GEMINI_API_KEY
+      required: false
+  environment:
+    # .env'deki localhost adresini ezer: konteyner içinden veritabanı "db" adıyla bulunur.
+    DATABASE_URL: postgresql://faiz:${POSTGRES_PASSWORD:-yerel_gelistirme}@db:5432/faiz_karar_destek
+
+services:
+  db:
+    image: pgvector/pgvector:1.0.0-pg18
+    environment:
+      POSTGRES_DB: faiz_karar_destek
+      POSTGRES_USER: faiz
+      # Yalnızca bu bilgisayardaki konteynerler arasında kullanılır; port dışarı açık değil.
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-yerel_gelistirme}
+    volumes:
+      - pgdata:/var/lib/postgresql          # PostgreSQL 18 imajında veri yolu
+      # İlk açılışta (volume boşken) sırayla çalışır: tablolar + pgvector tabloları.
+      - ./sql/schema.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
+      - ./sql/rag_schema.sql:/docker-entrypoint-initdb.d/02_rag_schema.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U faiz -d faiz_karar_destek"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  api:
+    <<: *uygulama
+    ports:
+      - "127.0.0.1:8000:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/saglik')"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  panel:
+    <<: *uygulama
+    command: ["streamlit", "run", "panel/app.py", "--server.address", "0.0.0.0", "--server.port", "8501", "--server.headless", "true"]
+    environment:
+      API_URL: http://api:8000
+    ports:
+      - "127.0.0.1:8502:8501"
+    depends_on:
+      api:
+        condition: service_healthy
+
+  # Veri hattı: yalnızca istenince çalışır (profil "veri").
+  # EVDS serileri + TCMB karar metinleri -> parçala, vektörle -> veritabanı.
+  veri:
+    <<: *uygulama
+    profiles: ["veri"]
+    command: ["sh", "-c", "python -m src.pipeline && python -m src.ppk_fetch && python -m src.ppk_index"]
+    volumes:
+      - ./data:/app/data      # indirilen dosyalar bilgisayarda kalsın; tekrar indirilmesin
+      - ./logs:/app/logs
+    depends_on:
+      db:
+        condition: service_healthy
+
+volumes:
+  pgdata:
